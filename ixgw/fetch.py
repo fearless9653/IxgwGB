@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
 import re
@@ -81,18 +80,48 @@ def _expand(pattern: str, version: str, weight: str) -> str:
     return pattern.format(version=version, weight=weight, tag=version)
 
 
+def _glob_to_regex(pattern: str) -> str:
+    """将路径 glob 转为正则。** 表示零或多级目录（可位于根下，不必再有前缀目录）。"""
+    out = []
+    i = 0
+    n = len(pattern)
+    while i < n:
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern[i:i + 2] == "**" and i + 2 == n:
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return "".join(out)
+
+
+def _path_glob_match(name: str, pattern: str) -> bool:
+    name = name.replace("\\", "/").lstrip("/")
+    pattern = pattern.replace("\\", "/").lstrip("/")
+    if not pattern:
+        return not name
+    return re.fullmatch(_glob_to_regex(pattern), name) is not None
+
+
 def _fnmatch_any(name: str, patterns) -> bool:
     if not patterns:
         return False
     if isinstance(patterns, str):
         patterns = [patterns]
-    name = name.replace("\\", "/")
+    name = name.replace("\\", "/").lstrip("/")
     base = name.rsplit("/", 1)[-1]
     for pat in patterns:
-        pat = pat.replace("\\", "/")
-        if fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(base, pat):
-            return True
-        if "/" not in pat.rstrip("/") and fnmatch.fnmatch(name, "*/" + pat):
+        pat = pat.replace("\\", "/").lstrip("/")
+        if _path_glob_match(name, pat) or _path_glob_match(base, pat):
             return True
     return False
 
