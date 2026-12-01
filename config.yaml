@@ -1,0 +1,132 @@
+# IxgwGB 默认融合配置。本地字体目录通过 --base-dir / --overlay-dir 传入，不写入本文件。
+
+family:
+  name: IXGW GB
+  ps_name: IXGWGB
+  vendor_id: IXGW  # OS/2 achVendID，必须恰好 4 个字符
+  glyph_prefix: "ix."
+
+# 对外版本号去掉 tag 的 v 前缀后按「底本-覆盖」拼接，如 1.530-4.1。
+# head.fontRevision 只能存 16.16 定点数，默认取底本版本；完整版本写在 nameID 5。
+version:
+  pattern: "{base}-{overlay}"
+  name_table: "Version {version}"
+  font_revision_from: base
+
+weights:
+  - name: Light
+  - name: Regular
+  - name: Medium
+
+output:
+  filename: "{ps_name}-{weight}.ttf"
+  ofl_file: OFL.txt
+
+upm:
+  scale_overlay_to_base: true  # 覆盖字体轮廓与水平度量缩放到底本 UPM
+
+# 不得出现在菜单主名称中；版权与许可声明（nameID 0/13/14）不受此限。
+reserved_names:
+  - Inter
+  - LXGW
+  - 霞鹜
+  - 霞鶩
+  - 霞鷗
+  - 落霞孤鹜
+  - 落霞孤鶩
+  - 落霞孤鷗
+
+copyright:
+  # 保留上游声明，并注明文楷 ADDITIONAL PERMISSION 不适用于本融合。
+  statements:
+    - >-
+      Copyright 2022-2026 LXGW (https://github.com/lxgw/LxgwWenKaiGB), with Reserved Font Name
+      '霞鹜', '霞鶩', '落霞孤鹜', '落霞孤鶩' and 'LXGW'. [ADDITIONAL PERMISSION] The Reserved Font
+      Names '霞鹜', '霞鶩', '落霞孤鹜', '落霞孤鶩' and 'LXGW' may continue to be used in Modified
+      Versions recompiled from the Original Version, without modifications to the font source
+      code; or in Modified Versions subsetted or converted to other formats (e.g., WOFF/WOFF2)
+      solely for web font delivery, provided such Modified Versions are not made available as
+      installable desktop fonts (e.g., on mainstream platforms like Google Fonts, or third-party
+      non-commercial platforms recognized by the author @lxgw; other web font platforms please
+      contact the author @lxgw for confirmation).
+    - Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee)
+    - Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+    - >-
+      Copyright 2026 The IXGW GB Project Authors. This derived font is named IXGW GB
+      and does not use the reserved font names of the source projects.
+      The [ADDITIONAL PERMISSION] reproduced above comes from LXGW WenKai GB
+      and does not apply to this Modified Version, which replaces glyphs and
+      is not a mere recompile, subset, or format conversion.
+  must_contain:
+    - Inter Project Authors
+    - LXGW
+    - Klee Project Authors
+
+license:
+  name: SIL Open Font License, Version 1.1
+  text: >-
+    This Font Software is licensed under the SIL Open Font License, Version 1.1.
+    This license is available with a FAQ at: https://openfontlicense.org
+  url: https://openfontlicense.org
+
+# 使用比例宽 TTF，排除 Mono。
+base:
+  github: lxgw/LxgwWenkaiGB
+  expected_upm: 1000
+  local_filename: "LXGWWenKaiGB-{weight}.ttf"
+  release:
+    stable_only: true
+    reject_tag_pattern: '(?i)(^|[-._])(rc|pre|alpha|beta|nightly|snapshot)([-._]|$)'
+    assets:
+      - kind: file
+        name: "LXGWWenKaiGB-{weight}.ttf"
+        exclude: "*Mono*"
+      - kind: archive
+        name: "lxgw-wenkai-gb-v{version}.zip"
+        inner: "**/LXGWWenKaiGB-{weight}.ttf"
+        inner_exclude: "*Mono*"
+
+# 使用官方 zip 中 extras/ttf 的静态比例宽 TTF，排除 Display / 斜体 / Mono。
+overlay:
+  github: rsms/inter
+  expected_upm: 2048
+  local_filename: "Inter-{weight}.ttf"
+  release:
+    stable_only: true
+    reject_tag_pattern: '(?i)(^|[-._])(rc|pre|alpha|beta|nightly|snapshot)([-._]|$)'
+    assets:
+      - kind: archive
+        name: "Inter-{version}.zip"
+        inner: "**/extras/ttf/Inter-{weight}.ttf"
+        inner_exclude:
+          - "*Display*"
+          - "*Italic*"
+          - "*Mono*"
+
+verify:
+  check_ascii_letters_digits: true
+  must_match_overlay:
+    - 0x2010  # hyphen
+    - 0x2018
+    - 0x2019
+    - 0x201A
+    - 0x201B
+    - 0x201C
+    - 0x201D
+    - 0x201E
+    - 0x201F
+    - 0x2026  # ellipsis
+    - 0x0022
+    - 0x0027
+    - 0x00AB
+    - 0x00BB
+  must_remain_base:
+    - 0x4E00
+    - 0x4E8C
+    - 0x6587
+    - 0x6977
+    - 0x3001
+    - 0x3002
+    - 0xFF0C
+    - 0xFF01
+    - 0xAC00
