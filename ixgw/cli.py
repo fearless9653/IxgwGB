@@ -157,7 +157,7 @@ def _write_release_notes(
 
 ## 本版本做了什么
 
-将两款字体 cmap 交集中的字形（含西文标点与交集内的 PUA）替换为按 unitsPerEm 缩放后的覆盖字体轮廓与水平度量；保留底本的行高、垂直度量和 UVS。不补覆盖字体独有码位，不拷贝覆盖字体独有私用区字形，也不迁移覆盖字体的 kern / calt / 斜体 / 可变轴 / hinting。
+将两款字体 cmap 交集中的字形（含西文标点与交集内的 PUA）替换为按 unitsPerEm 缩放后的覆盖字体轮廓与水平度量；保留底本的行高、垂直度量和 UVS。不补覆盖字体独有码位，不拷贝覆盖字体独有私用区字形。西文侧迁入默认生效的 GPOS kern，以及可开关的 tnum / case / zero（斜杠零不烘焙，打开 zero 后才替换）；不迁移 calt、liga、斜体、可变轴与 hinting。
 
 本 Release 仅包含静态比例宽字重：{weights}。
 

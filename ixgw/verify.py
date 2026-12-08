@@ -40,6 +40,213 @@ def _scale_for(base: TTFont, overlay: TTFont, cfg: Config) -> float:
     return base["head"].unitsPerEm / overlay["head"].unitsPerEm
 
 
+
+
+def _unique_feature_tags(font: TTFont, table_tag: str) -> set:
+    return set(feature_tags(font, table_tag))
+
+
+def _pair_xadv(font: TTFont, left: str, right: str):
+    """在 GPOS kern 中查找左右字形对的 XAdvance（若有）。"""
+    if "GPOS" not in font or left is None or right is None:
+        return None
+    gpos = font["GPOS"].table
+    kern_lookups = []
+    for fr in gpos.FeatureList.FeatureRecord:
+        if fr.FeatureTag == "kern":
+            kern_lookups.extend(fr.Feature.LookupListIndex)
+    for idx in kern_lookups:
+        lu = gpos.LookupList.Lookup[idx]
+        for st in lu.SubTable:
+            inner = st.ExtSubTable if hasattr(st, "ExtSubTable") else st
+            fmt = getattr(inner, "Format", None)
+            if fmt == 1:
+                cov = list(inner.Coverage.glyphs)
+                if left not in cov:
+                    continue
+                i = cov.index(left)
+                for rec in inner.PairSet[i].PairValueRecord:
+                    if rec.SecondGlyph == right and rec.Value1 is not None:
+                        return getattr(rec.Value1, "XAdvance", 0) or 0
+            elif fmt == 2:
+                cov = list(inner.Coverage.glyphs)
+                if left not in cov:
+                    continue
+
+                def klass(cdef, name):
+                    if cdef is None:
+                        return 0
+                    return (cdef.classDefs or {}).get(name, 0)
+
+                c1 = klass(inner.ClassDef1, left)
+                c2 = klass(inner.ClassDef2, right)
+                cell = inner.Class1Record[c1].Class2Record[c2]
+                if cell.Value1 is not None:
+                    adv = getattr(cell.Value1, "XAdvance", 0) or 0
+                    if adv:
+                        return adv
+    return None
+
+
+def _single_subst_has(font: TTFont, tag: str, src_suffix: str, dst_suffix: str) -> bool:
+    if "GSUB" not in font:
+        return False
+    gsub = font["GSUB"].table
+    for fr in gsub.FeatureList.FeatureRecord:
+        if fr.FeatureTag != tag:
+            continue
+        for idx in fr.Feature.LookupListIndex:
+            lu = gsub.LookupList.Lookup[idx]
+            for st in lu.SubTable:
+                inner = st.ExtSubTable if hasattr(st, "ExtSubTable") else st
+                mapping = getattr(inner, "mapping", None) or {}
+                for src, dst in mapping.items():
+                    if src.endswith(src_suffix) and dst.endswith(dst_suffix):
+                        return True
+    return False
+
+
+def _kern_covers_glyph(font: TTFont, glyph_name: str) -> bool:
+    if "GPOS" not in font or not glyph_name:
+        return False
+    gpos = font["GPOS"].table
+    for fr in gpos.FeatureList.FeatureRecord:
+        if fr.FeatureTag != "kern":
+            continue
+        for idx in fr.Feature.LookupListIndex:
+            lu = gpos.LookupList.Lookup[idx]
+            for st in lu.SubTable:
+                inner = st.ExtSubTable if hasattr(st, "ExtSubTable") else st
+                cov = getattr(getattr(inner, "Coverage", None), "glyphs", None) or []
+                if glyph_name in cov:
+                    return True
+                for attr in ("ClassDef1", "ClassDef2"):
+                    cdef = getattr(inner, attr, None)
+                    if cdef is not None and glyph_name in (cdef.classDefs or {}):
+                        return True
+    return False
+
+
+def check_features(cfg: Config, out: TTFont, overlay: TTFont, base: TTFont, scale: float, problems: list, notes: list) -> None:
+    feat = cfg.get("features", default={}) or {}
+    wanted_import = set(feat.get("import") or [])
+    wanted_optional = set(feat.get("optional") or [])
+    gsub_tags = _unique_feature_tags(out, "GSUB")
+    gpos_tags = _unique_feature_tags(out, "GPOS")
+
+    base_gsub = set(feature_tags(base, "GSUB"))
+    base_gpos = set(feature_tags(base, "GPOS"))
+    banned = {
+        "onum", "smcp", "c2sc", "ss01", "ss02", "ss03", "ss04", "ss05",
+        "lnum", "pnum", "cpsp", "ordn", "aalt", "salt", "calt", "liga", "dlig",
+    }
+    for tag in sorted(banned):
+        if (tag in gsub_tags or tag in gpos_tags) and tag not in base_gsub and tag not in base_gpos:
+            problems.append("不应迁入的特性出现在成品中：%s" % tag)
+
+    out_cmap = out.getBestCmap() or {}
+    zero_name = out_cmap.get(0x0030)
+    if not zero_name:
+        problems.append("缺少 U+0030")
+    else:
+        if "slash" in zero_name:
+            problems.append("默认 U+0030 指向 %r，不应烘焙斜杠零" % zero_name)
+        elif not same_outline(out, zero_name, overlay, "zero", 1.0, scale):
+            problems.append("默认 U+0030 轮廓与 Inter zero 不一致")
+        else:
+            notes.append("默认 U+0030 为普通零（%s），未烘焙斜杠零" % zero_name)
+
+    if "kern" in wanted_import or "kern" in wanted_optional:
+        if "kern" not in gpos_tags:
+            problems.append("缺少 kern 特性")
+        else:
+            left = out_cmap.get(0x41)
+            right = out_cmap.get(0x56)
+            adv = _pair_xadv(out, left, right) if left and right else None
+            o_left = (overlay.getBestCmap() or {}).get(0x41)
+            o_right = (overlay.getBestCmap() or {}).get(0x56)
+            o_adv = _pair_xadv(overlay, o_left, o_right) if o_left and o_right else None
+            if adv is None:
+                problems.append("kern 中未找到 A+V 字距对")
+            else:
+                notes.append("kern A+V XAdvance=%s（Inter=%s）" % (adv, o_adv))
+                if o_adv is not None:
+                    expected = int(round(o_adv * scale))
+                    if adv != expected and abs(adv - expected) > 1:
+                        problems.append(
+                            "kern A+V 为 %s，期望约 %s（Inter %s × scale）" % (adv, expected, o_adv)
+                        )
+                if adv >= 0:
+                    notes.append("注意：A+V 字距非负（%s）" % adv)
+
+            # 汉字不应进入迁入的 kern Coverage
+            han = out_cmap.get(0x4E00)
+            if han and _kern_covers_glyph(out, han):
+                problems.append("kern 覆盖了汉字样本 U+4E00（%s），可能误伤中文" % han)
+            else:
+                notes.append("kern 未覆盖汉字样本 U+4E00")
+
+    if "tnum" in wanted_optional or "tnum" in wanted_import:
+        if "tnum" not in gsub_tags:
+            problems.append("缺少 tnum 特性")
+        elif not _single_subst_has(out, "tnum", "zero", "zero.tf") and not _single_subst_has(out, "tnum", ".zero", ".zero.tf"):
+            # 允许 ix.zero -> ix.zero.tf
+            ok = False
+            if "GSUB" in out:
+                for fr in out["GSUB"].table.FeatureList.FeatureRecord:
+                    if fr.FeatureTag != "tnum":
+                        continue
+                    for idx in fr.Feature.LookupListIndex:
+                        lu = out["GSUB"].table.LookupList.Lookup[idx]
+                        for st in lu.SubTable:
+                            inner = st.ExtSubTable if hasattr(st, "ExtSubTable") else st
+                            for src, dst in (getattr(inner, "mapping", None) or {}).items():
+                                if src.endswith("zero") and dst.endswith("zero.tf"):
+                                    ok = True
+                    if ok:
+                        break
+            if not ok:
+                problems.append("tnum 存在但未找到 zero -> zero.tf 映射")
+            else:
+                notes.append("含可开关 tnum（含 zero->zero.tf）")
+        else:
+            notes.append("含可开关 tnum")
+
+    if "case" in wanted_optional or "case" in wanted_import:
+        if "case" not in gsub_tags:
+            problems.append("缺少 case 特性")
+        else:
+            notes.append("含可开关 case")
+
+    if "zero" in wanted_optional or "zero" in wanted_import:
+        if "zero" not in gsub_tags:
+            problems.append("缺少 zero 特性")
+        else:
+            ok = False
+            if "GSUB" in out:
+                for fr in out["GSUB"].table.FeatureList.FeatureRecord:
+                    if fr.FeatureTag != "zero":
+                        continue
+                    for idx in fr.Feature.LookupListIndex:
+                        lu = out["GSUB"].table.LookupList.Lookup[idx]
+                        for st in lu.SubTable:
+                            inner = st.ExtSubTable if hasattr(st, "ExtSubTable") else st
+                            for src, dst in (getattr(inner, "mapping", None) or {}).items():
+                                if src.endswith("zero") and "slash" in dst and not src.endswith("zero.tf"):
+                                    # prefer exact zero -> zero.slash
+                                    if src.endswith("zero") and dst.endswith("zero.slash"):
+                                        ok = True
+                    if ok:
+                        break
+            if not ok:
+                problems.append("zero 特性存在但未找到 zero -> zero.slash 映射")
+            else:
+                notes.append("含可开关 zero（zero->zero.slash）")
+
+    print("  GSUB features", sorted(gsub_tags))
+    print("  GPOS features", sorted(gpos_tags))
+
+
 def check_one(
     cfg: Config,
     weight: str,
@@ -157,16 +364,21 @@ def check_one(
     for tag in ("fvar", "avar", "STAT", "kern"):
         if tag not in base and tag in out:
             problems.append("输出含有底本没有的表 %s" % tag)
-    if feature_tags(out, "GSUB") != feature_tags(base, "GSUB"):
-        problems.append("GSUB 特性列表改变：%s -> %s" % (feature_tags(base, "GSUB"), feature_tags(out, "GSUB")))
-    if feature_tags(out, "GPOS") != feature_tags(base, "GPOS"):
-        problems.append("GPOS 特性列表改变：%s -> %s" % (feature_tags(base, "GPOS"), feature_tags(out, "GPOS")))
-    overlay_only_feats = set(feature_tags(overlay, "GSUB") + feature_tags(overlay, "GPOS")) - set(
-        feature_tags(base, "GSUB") + feature_tags(base, "GPOS")
-    )
-    present = overlay_only_feats & set(feature_tags(out, "GSUB") + feature_tags(out, "GPOS"))
-    if present:
-        problems.append("出现了覆盖字体独有的 layout 特性：%s" % sorted(present))
+    feat_cfg = cfg.get("features", default={}) or {}
+    allowed_new = set(feat_cfg.get("import") or []) | set(feat_cfg.get("optional") or [])
+    base_gsub = set(feature_tags(base, "GSUB"))
+    base_gpos = set(feature_tags(base, "GPOS"))
+    out_gsub = set(feature_tags(out, "GSUB"))
+    out_gpos = set(feature_tags(out, "GPOS"))
+    unexpected_gsub = sorted(out_gsub - base_gsub - allowed_new)
+    unexpected_gpos = sorted(out_gpos - base_gpos - allowed_new)
+    if unexpected_gsub:
+        problems.append("GSUB 出现未配置迁入的特性：%s" % unexpected_gsub)
+    if unexpected_gpos:
+        problems.append("GPOS 出现未配置迁入的特性：%s" % unexpected_gpos)
+    missing = sorted(allowed_new - (out_gsub | out_gpos))
+    if missing:
+        problems.append("配置要求迁入但成品缺少特性：%s" % missing)
 
     base_cmap = base.getBestCmap() or {}
     overlay_cmap = overlay.getBestCmap() or {}
@@ -266,6 +478,8 @@ def check_one(
             notes.append("U+%04X 仍为底本字形" % cp)
         else:
             problems.append("U+%04X 样本不再与底本一致" % cp)
+
+    check_features(cfg, out, overlay, base, scale, problems, notes)
 
     base.close()
     overlay.close()

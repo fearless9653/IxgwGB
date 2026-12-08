@@ -103,6 +103,17 @@ overlay:
           - "*Italic*"
           - "*Mono*"
 
+# OpenType 特性：kern 默认生效；tnum / case / zero 可开关。
+# 不烘焙斜杠零（U+0030 仍为普通 0；打开 zero 后才换成 Inter 的 zero.slash）。
+# 不迁入 calt / liga / cpsp / mark / 风格集等。
+features:
+  import:
+    - kern
+  optional:
+    - tnum
+    - case
+    - zero
+
 verify:
   check_ascii_letters_digits: true
   must_match_overlay:

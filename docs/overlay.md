@@ -5,7 +5,17 @@
 - 只输出 Light / Regular / Medium 三个静态比例宽字重。
 - 只替换 cmap 交集（含西文标点与交集内的 PUA）；不补覆盖字体独有码位，不拷贝其独有私用区字形。
 - Inter 的轮廓和水平度量按 unitsPerEm 缩放到底本 UPM 后写入；保留文楷的行高、垂直度量和 UVS。
-- 不迁移 Inter 的 kern / calt / 斜体 / 可变轴 / hinting。
+- 不迁移 Inter 的 calt / liga / 斜体 / 可变轴 / hinting。
+
+## OpenType 特性
+
+由 `config.yaml` 的 `features` 段控制，在文楷原有 GSUB/GPOS 上**追加** Inter 的选定查找，不整表替换：
+
+- `import: [kern]`：迁入后由 shaping 默认启用的西文字距；数值按 UPM 缩放，且只作用于已覆盖的半角字形（`ix.*`）。
+- `optional: [tnum, case, zero]`：可开关。`zero` 把普通 `0` 换成 Inter 的 `zero.slash` 斜杠零；**不会**把斜杠零烘焙进默认 U+0030。
+- 明确不迁：`calt`、`liga`、`cpsp`、`mark` / `mkmk`、风格集 `ss*` / `cv*`、`frac` / 上下标等。
+
+特性所需的未编码备用字形（如 `*.tf`、`*.case`、`zero.slash`）会额外拷贝并加 `ix.` 前缀；文楷面向 CJK 的特性予以保留。
 - 不替换汉字、谚文、中文全角标点（它们通常不在交集内）。
 - 新字形名称默认前缀为 `ix.`。
 
